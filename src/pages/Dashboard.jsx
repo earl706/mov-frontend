@@ -117,6 +117,18 @@ function padWeightPoints(points, days = CHART_DAYS) {
 	});
 }
 
+/**
+ * Drop trailing rows with no plotted value so the newest point sits at the end
+ * of the axis (same feel as Body's trend chart) instead of floating mid-chart.
+ */
+function trimTrailingEmpty(points, keys) {
+	const hasValue = (row) => keys.some((key) => row[key] != null && !Number.isNaN(Number(row[key])));
+	let end = points.length;
+	while (end > 0 && !hasValue(points[end - 1])) end -= 1;
+	// Keep the full window when nothing is plottable, so the axis still reads as a date range.
+	return end === 0 || end === points.length ? points : points.slice(0, end);
+}
+
 function DashAreaChart({ data, dataKey, name, gradientId, tooltipLabel, domain }) {
 	const ticks = useMemo(
 		() =>
@@ -129,6 +141,7 @@ function DashAreaChart({ data, dataKey, name, gradientId, tooltipLabel, domain }
 
 	return (
 		<ResponsiveContainer width="100%" height="100%">
+			{/* right margin is outside the axis: it reserves room for the last date label */}
 			<AreaChart data={data} margin={{ top: 18, right: 20, left: 4, bottom: 0 }}>
 				<defs>
 					<linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
@@ -145,7 +158,7 @@ function DashAreaChart({ data, dataKey, name, gradientId, tooltipLabel, domain }
 					axisLine={false}
 					tickLine={false}
 					minTickGap={28}
-					padding={{ left: 8, right: 8 }}
+					padding={{ left: 8, right: 0 }}
 				/>
 				<YAxis
 					width={36}
@@ -161,13 +174,13 @@ function DashAreaChart({ data, dataKey, name, gradientId, tooltipLabel, domain }
 				/>
 				<Tooltip
 					labelFormatter={(d) => formatDate(d, 'EEE, MMM d')}
-					formatter={(value) => [
+					formatter={(value, seriesName) => [
 						value == null || Number.isNaN(Number(value))
 							? '—'
 							: tooltipLabel
-								? tooltipLabel(value)
+								? tooltipLabel(value, seriesName)
 								: Math.round(Number(value)),
-						name
+						seriesName
 					]}
 					contentStyle={chartTooltipStyle}
 				/>
@@ -724,18 +737,18 @@ export default function Dashboard() {
 		page_size: RPE_SESSION_LIMIT
 	});
 
-	const volumeData = useMemo(
-		() =>
-			(volumeSeries?.points || []).map((d) => ({
-				...d,
-				// Match Body Trend: only plot real sessions in the area (gaps stay null).
-				volume_kg: d.trained || d.volume_kg > 0 ? d.volume_kg : null
-			})),
-		[volumeSeries?.points]
-	);
+	const volumeData = useMemo(() => {
+		const mapped = (volumeSeries?.points || []).map((d) => ({
+			...d,
+			// Match Body Trend: only plot real sessions in the area (gaps stay null).
+			volume_kg: d.trained || d.volume_kg > 0 ? d.volume_kg : null
+		}));
+		// End the axis at the last training day so the newest point sits flush right.
+		return trimTrailingEmpty(mapped, ['volume_kg']);
+	}, [volumeSeries?.points]);
 	const volumeDomain = useMemo(() => valueDomain(volumeData, 'volume_kg'), [volumeData]);
 	const weightChartData = useMemo(
-		() => padWeightPoints(weightSeries?.points || [], CHART_DAYS),
+		() => trimTrailingEmpty(padWeightPoints(weightSeries?.points || [], CHART_DAYS), ['weight']),
 		[weightSeries?.points]
 	);
 

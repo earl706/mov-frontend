@@ -222,7 +222,8 @@ function RoutinePicker() {
 }
 
 // -----------------------------------------------------------------------------
-// Nested timer rings: sets (outer, warning), session (middle, primary), rest (inner)
+// Nested timer rings: exercise sets (outer, warning), session sets (middle,
+// primary) — one segment per set — and rest (inner, continuous arc)
 // -----------------------------------------------------------------------------
 
 const RING_TONE = {
@@ -256,48 +257,115 @@ function RingArc({ cx, cy, r, stroke, pct, color }) {
 	);
 }
 
-const SET_DOT_CLASS = {
-	completed: 'bg-success',
-	current: 'bg-primary ring-primary/35 scale-125 ring-2',
-	upcoming: 'bg-surface-2 ring-line ring-1',
-	skipped: 'bg-danger/35 ring-danger/50 ring-1'
-};
+const SEGMENT_GAP_DEG = 1.25;
+const GROUP_GAP_DEG = 2.5;
+/** Total degrees we are willing to spend on gaps before thinning them out. */
+const MAX_GAP_DEG = 200;
 
-/** Display-only dots for every planned set in the session (grouped by exercise). */
-function SessionSetMarkers({ exercises, currentExerciseId, currentSetIndex }) {
-	const markers = useMemo(
-		() => sessionSetMarkers(exercises, { currentExerciseId, currentSetIndex }),
-		[exercises, currentExerciseId, currentSetIndex]
-	);
+function polarPoint(cx, cy, r, angleDeg) {
+	const rad = (angleDeg * Math.PI) / 180;
+	return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) };
+}
 
-	if (!markers.length) return null;
+/** Clockwise arc between two angles (0° = 3 o'clock; the svg is rotated -90°). */
+function arcPath(cx, cy, r, startAngle, endAngle) {
+	const start = polarPoint(cx, cy, r, startAngle);
+	const end = polarPoint(cx, cy, r, endAngle);
+	const largeArc = endAngle - startAngle > 180 ? 1 : 0;
+	return `M ${start.x} ${start.y} A ${r} ${r} 0 ${largeArc} 1 ${end.x} ${end.y}`;
+}
+
+/**
+ * One arc segment per planned set. Segments carry the same status the old dot
+ * row showed: completed, current (halo), skipped (muted danger), upcoming
+ * (track only). A wider notch marks the boundary between exercises.
+ */
+function ChunkedRing({ cx, cy, r, stroke, markers, tone }) {
+	const segments = useMemo(() => {
+		const count = markers.length;
+		if (!count) return [];
+
+		// Round caps extend the visible arc by stroke/2 at each end, so the cap
+		// overhang is added to the geometric gap: the *visible* seam stays exactly
+		// at SEGMENT_GAP_DEG / GROUP_GAP_DEG, same as the flat-capped version.
+		const capDeg = (stroke / 2 / r) * (180 / Math.PI);
+		const breaks = markers.filter((marker, i) => i > 0 && marker.groupStart).length;
+		const capTotal = 2 * capDeg * count;
+
+		let setGap = SEGMENT_GAP_DEG;
+		let groupGap = GROUP_GAP_DEG;
+		const gapTotal = count * setGap + breaks * groupGap;
+		// Caps plus gaps must leave room for the segments themselves; shrink the
+		// visible gaps (never below zero) instead of letting segLen go negative.
+		const budget = Math.min(MAX_GAP_DEG, 360 - capTotal - 1.5 * count);
+		if (gapTotal > budget) {
+			const scale = Math.max(0, budget) / gapTotal;
+			setGap *= scale;
+			groupGap *= scale;
+		}
+		setGap += 2 * capDeg;
+
+		// At pathological densities the caps alone can exceed the circle; keep a
+		// sliver of arc rather than emitting a backwards path.
+		const segLen = Math.max(0.5, (360 - (count * setGap + breaks * groupGap)) / count);
+
+		let cursor = 0;
+		return markers.map((marker, i) => {
+			const start = cursor + setGap + (i > 0 && marker.groupStart ? groupGap : 0);
+			cursor = start + segLen;
+			return { key: marker.key, status: marker.status, start, end: cursor };
+		});
+	}, [markers, r, stroke]);
+
+	if (!segments.length) return null;
 
 	return (
-		<ul
-			className="flex max-w-xs flex-wrap items-center justify-center gap-y-1.5 sm:max-w-sm"
-			aria-label="Session set progress"
-		>
-			{markers.map((marker) => (
-				<li
-					key={marker.key}
-					className={cn('flex items-center', marker.groupStart && marker.globalIndex > 1 && 'ml-2')}
-				>
-					<span
-						className={cn(
-							'mx-0.5 inline-block size-1.5 rounded-full sm:size-2',
-							SET_DOT_CLASS[marker.status]
+		<g>
+			{segments.map((segment) => {
+				const d = arcPath(cx, cy, r, segment.start, segment.end);
+				const color = segment.status === 'skipped' ? RING_TONE.danger : tone;
+				return (
+					<g key={segment.key}>
+						<path
+							d={d}
+							fill="none"
+							stroke="var(--surface-2)"
+							strokeWidth={stroke}
+							strokeLinecap="round"
+						/>
+						{segment.status === 'upcoming' ? null : (
+							<path
+								d={d}
+								fill="none"
+								stroke={color}
+								strokeWidth={stroke}
+								strokeLinecap="round"
+								strokeOpacity={segment.status === 'skipped' ? 0.5 : 1}
+								style={{ transition: 'stroke 0.35s ease, stroke-opacity 0.35s ease' }}
+							/>
 						)}
-						title={`Set ${marker.globalIndex} · ${marker.label}`}
-						aria-label={`Set ${marker.globalIndex} · ${marker.label}`}
-					/>
-				</li>
-			))}
-		</ul>
+						{segment.status === 'current' ? (
+							<path
+								d={d}
+								fill="none"
+								stroke={color}
+								strokeWidth={stroke + 3}
+								strokeLinecap="round"
+								strokeOpacity={0.3}
+							/>
+						) : null}
+					</g>
+				);
+			})}
+		</g>
 	);
 }
 
 function TimerRings({
 	sessionExercise,
+	exercises,
+	currentExerciseId,
+	currentSetIndex,
 	totals,
 	restPct,
 	restTone,
@@ -305,12 +373,23 @@ function TimerRings({
 	stroke = 8,
 	children
 }) {
-	const setsDone = sessionExercise ? loggedSets(sessionExercise) : 0;
-	const setsGoal = sessionExercise ? Math.max(1, sessionExercise.planned_sets) : 0;
-	const setsPct = setsGoal ? Math.min(100, (setsDone / setsGoal) * 100) : 0;
-	const sessionPct = totals.planned ? Math.min(100, (totals.done / totals.planned) * 100) : 0;
+	const markers = useMemo(
+		() => sessionSetMarkers(exercises || [], { currentExerciseId, currentSetIndex }),
+		[exercises, currentExerciseId, currentSetIndex]
+	);
+	const ringExerciseId = currentExerciseId ?? sessionExercise?.id;
+	// The outer ring follows the timer cursor, so during a rest it already shows
+	// the upcoming exercise — matching the header.
+	const exerciseMarkers = useMemo(
+		() => markers.filter((marker) => marker.exerciseId === ringExerciseId),
+		[markers, ringExerciseId]
+	);
+	const setsDone = exerciseMarkers.filter((marker) => marker.status === 'completed').length;
+	const setsGoal = exerciseMarkers.length;
 
-	const gap = 2;
+	// Rings sit 1.5px apart: tight enough to read as one band, wide enough that the
+	// current-set halo (stroke + 3) stops exactly at the neighbouring ring's edge.
+	const gap = 1.5;
 	const cx = size / 2;
 	const outerR = (size - stroke) / 2;
 	const middleR = outerR - stroke - gap;
@@ -329,21 +408,21 @@ function TimerRings({
 					restPct > 0 ? `, rest ${Math.round(restPct)}%` : ''
 				}`}
 			>
-				<RingArc
+				<ChunkedRing
 					cx={cx}
 					cy={cx}
 					r={outerR}
 					stroke={stroke}
-					pct={setsPct}
-					color={RING_TONE.warning}
+					markers={exerciseMarkers}
+					tone={RING_TONE.warning}
 				/>
-				<RingArc
+				<ChunkedRing
 					cx={cx}
 					cy={cx}
 					r={middleR}
 					stroke={stroke}
-					pct={sessionPct}
-					color={RING_TONE.primary}
+					markers={markers}
+					tone={RING_TONE.primary}
 				/>
 				<RingArc
 					cx={cx}
@@ -443,11 +522,13 @@ function SetTimer({ session, sessionExercise, totals, onSetLogged }) {
 			? session?.exercises?.find((row) => row.id === timer.pendingNextExercise.id)
 			: sessionExercise) || sessionExercise;
 
-	const markerExerciseId =
+	const exercises = useMemo(() => session?.exercises || [], [session]);
+
+	const activeExerciseId =
 		timer.phase === 'rest_exercise' && timer.pendingNextExercise
 			? timer.pendingNextExercise.id
 			: sessionExercise.id;
-	const markerSetIndex =
+	const activeSetIndex =
 		timer.phase === 'rest_exercise' && timer.pendingNextExercise
 			? timer.pendingNextSetIndex || 1
 			: timer.setIndex;
@@ -568,13 +649,11 @@ function SetTimer({ session, sessionExercise, totals, onSetLogged }) {
 						<p className="text-muted text-center text-xs">{hintExercise.progression.suggestion}</p>
 					)}
 					<div className="flex flex-col items-center gap-3">
-						<SessionSetMarkers
-							exercises={session?.exercises || []}
-							currentExerciseId={markerExerciseId}
-							currentSetIndex={markerSetIndex}
-						/>
 						<TimerRings
 							sessionExercise={sessionExercise}
+							exercises={exercises}
+							currentExerciseId={activeExerciseId}
+							currentSetIndex={activeSetIndex}
 							totals={totals}
 							restPct={restPct}
 							restTone={ringTone}
