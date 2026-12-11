@@ -1,7 +1,16 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Dumbbell, LogOut, Scale, Settings as SettingsIcon, Shield } from 'lucide-react';
+import {
+	Database,
+	Download,
+	Dumbbell,
+	LogOut,
+	Scale,
+	Settings as SettingsIcon,
+	Shield,
+	Upload
+} from 'lucide-react';
 
 import { get, patch } from '../lib/api';
 import { toast } from '../stores/toastStore';
@@ -11,8 +20,29 @@ import { MfaDisableSection, MfaSetupModal } from '../components/auth/MfaModals';
 import { PageHeader } from '../components/layout/PageHeader';
 import { SettingsPanel, SettingsTabBar, useSettingsTabs } from '../components/layout/SettingsTabs';
 import { Avatar, Button, Card, CardBody, CardHeader, Input, Select } from '../components/ui';
-import { useUpdateWeightProfile, useWeightProfile } from '../lib/resources';
+import {
+	fetchDataExports,
+	useImportBackup,
+	useUpdateWeightProfile,
+	useWeightProfile
+} from '../lib/resources';
+import {
+	buildBackup,
+	parseBackup,
+	sessionsToCsv,
+	setsToCsv,
+	weightEntriesToCsv
+} from '../lib/dataTransfer';
 import { localDateKey } from '../lib/weightFormat';
+
+function downloadTextFile(filename, text, mime) {
+	const url = URL.createObjectURL(new Blob([text], { type: mime }));
+	const link = document.createElement('a');
+	link.href = url;
+	link.download = filename;
+	link.click();
+	window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 export default function SettingsPage() {
 	const qc = useQueryClient();
@@ -64,6 +94,77 @@ export default function SettingsPage() {
 
 	const [newEmail, setNewEmail] = useState('');
 	const setField = (key) => (e) => setOverrides((o) => ({ ...o, [key]: e.target.value }));
+
+	const importBackup = useImportBackup();
+	const backupFileRef = useRef(null);
+	const [exporting, setExporting] = useState('');
+	const [importSummary, setImportSummary] = useState('');
+
+	const handleExportJson = async () => {
+		setExporting('json');
+		try {
+			const { training, weight } = await fetchDataExports();
+			downloadTextFile(
+				`mov-backup-${localDateKey()}.json`,
+				JSON.stringify(buildBackup(training, weight), null, 2),
+				'application/json'
+			);
+			toast.success('Backup downloaded.');
+		} catch {
+			toast.error('Could not export your data.');
+		} finally {
+			setExporting('');
+		}
+	};
+
+	const handleExportCsv = async () => {
+		setExporting('csv');
+		try {
+			const { training, weight } = await fetchDataExports();
+			const day = localDateKey();
+			const files = [
+				[`mov-training-sessions-${day}.csv`, sessionsToCsv(training?.sessions)],
+				[`mov-training-sets-${day}.csv`, setsToCsv(training?.sessions)],
+				[`mov-weight-entries-${day}.csv`, weightEntriesToCsv(weight?.entries)]
+			];
+			files.forEach(([filename, text], index) => {
+				window.setTimeout(() => downloadTextFile(filename, text, 'text/csv'), index * 400);
+			});
+			toast.success('CSV files downloaded (sessions, sets, weigh-ins).');
+		} catch {
+			toast.error('Could not export your data.');
+		} finally {
+			setExporting('');
+		}
+	};
+
+	const handleImportFile = async (event) => {
+		const file = event.target.files?.[0];
+		event.target.value = '';
+		if (!file) return;
+		try {
+			const { sessions, entries } = parseBackup(await file.text());
+			const result = await importBackup.mutateAsync({ sessions, entries });
+			const parts = [];
+			if (result.training) {
+				parts.push(
+					`${result.training.imported} sessions imported, ${result.training.skipped} skipped as duplicates` +
+						(result.training.errors?.length ? `, ${result.training.errors.length} invalid` : '')
+				);
+			}
+			if (result.weight) {
+				parts.push(
+					`${result.weight.imported} weigh-ins imported, ${result.weight.skipped} skipped as duplicates` +
+						(result.weight.errors?.length ? `, ${result.weight.errors.length} invalid` : '')
+				);
+			}
+			setImportSummary(parts.length ? `${parts.join(' · ')}.` : 'Nothing to import in that file.');
+			toast.success('Backup imported.');
+		} catch (err) {
+			setImportSummary('');
+			toast.error(err?.message || 'Could not import that backup.');
+		}
+	};
 
 	const { data: weightProfile } = useWeightProfile();
 	const saveWeight = useUpdateWeightProfile();
@@ -437,6 +538,72 @@ export default function SettingsPage() {
 					) : (
 						<p className="text-muted text-sm">Loading body settings…</p>
 					)}
+				</SettingsPanel>
+
+				<SettingsPanel id="data" active={activeTab}>
+					<div className="space-y-4">
+						<Card>
+							<CardHeader
+								title="Export your data"
+								subtitle="Finished workouts (sessions, exercises, sets) and weigh-ins"
+								action={<Database size={18} className="text-muted" />}
+							/>
+							<CardBody className="space-y-3">
+								<p className="text-muted text-sm">
+									The JSON backup re-imports exactly as exported. CSVs (sessions, sets, weigh-ins)
+									are for spreadsheets and cannot be imported back.
+								</p>
+								<div className="flex flex-wrap gap-2">
+									<Button
+										onClick={handleExportJson}
+										loading={exporting === 'json'}
+										disabled={!!exporting}
+									>
+										<Download size={16} /> JSON backup
+									</Button>
+									<Button
+										variant="secondary"
+										onClick={handleExportCsv}
+										loading={exporting === 'csv'}
+										disabled={!!exporting}
+									>
+										<Download size={16} /> CSV files
+									</Button>
+								</div>
+							</CardBody>
+						</Card>
+
+						<Card>
+							<CardHeader
+								title="Import a backup"
+								subtitle="JSON backups exported from Settings"
+								action={<Upload size={18} className="text-muted" />}
+							/>
+							<CardBody className="space-y-3">
+								<p className="text-muted text-sm">
+									Rows already in your account are skipped — sessions by date, start time, and
+									routine; weigh-ins by date. Nothing is overwritten or deleted.
+								</p>
+								<input
+									ref={backupFileRef}
+									type="file"
+									accept=".json,application/json"
+									className="hidden"
+									aria-label="Backup file"
+									onChange={handleImportFile}
+								/>
+								<Button
+									variant="secondary"
+									onClick={() => backupFileRef.current?.click()}
+									loading={importBackup.isPending}
+									disabled={importBackup.isPending}
+								>
+									<Upload size={16} /> Choose backup file…
+								</Button>
+								{importSummary ? <p className="text-muted text-xs">{importSummary}</p> : null}
+							</CardBody>
+						</Card>
+					</div>
 				</SettingsPanel>
 
 				<SettingsPanel id="security" active={activeTab}>

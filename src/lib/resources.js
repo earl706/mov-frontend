@@ -328,6 +328,42 @@ export function useLogWeight() {
 }
 
 // -----------------------------------------------------------------------------
+// Data backup: export payloads + bulk import (duplicates skipped server-side)
+// -----------------------------------------------------------------------------
+
+/** Fetch both export payloads (training sessions + weight entries) for backup/CSV. */
+export async function fetchDataExports() {
+	const [training, weight] = await Promise.all([
+		get('/workout-sessions/export/'),
+		get('/weight-entries/export/')
+	]);
+	return { training, weight };
+}
+
+export function useImportBackup() {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async ({ sessions, entries }) => {
+			const result = {};
+			if (sessions?.length) {
+				result.training = await post('/workout-sessions/import/', { sessions });
+			}
+			if (entries?.length) {
+				result.weight = await post('/weight-entries/import/', { entries });
+			}
+			return result;
+		},
+		onSuccess: () => {
+			invalidateWorkouts(qc);
+			['weight-entries', 'weight-profile', 'body-composition', 'dashboard'].forEach((key) =>
+				qc.invalidateQueries({ queryKey: [key] })
+			);
+		},
+		onError: () => toast.error('Could not import that backup.')
+	});
+}
+
+// -----------------------------------------------------------------------------
 // Fitness profile
 // -----------------------------------------------------------------------------
 

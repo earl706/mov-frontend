@@ -7,6 +7,7 @@ export const DEFAULT_SETTINGS_TABS = [
 	{ id: 'account', label: 'Account' },
 	{ id: 'training', label: 'Training' },
 	{ id: 'body', label: 'Body' },
+	{ id: 'data', label: 'Data' },
 	{ id: 'security', label: 'Security' }
 ];
 

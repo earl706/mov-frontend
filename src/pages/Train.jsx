@@ -24,8 +24,7 @@ import {
 	EmptyState,
 	Input,
 	LoadingScreen,
-	Modal,
-	Select
+	Modal
 } from '../components/ui';
 import { SessionIntensityBadge } from '../components/workouts/MildBadge';
 import { WorkoutSummary } from '../components/workouts/WorkoutSummary';
@@ -222,8 +221,8 @@ function RoutinePicker() {
 }
 
 // -----------------------------------------------------------------------------
-// Nested timer rings: exercise sets (outer, warning), session sets (middle,
-// primary) — one segment per set — and rest (inner, continuous arc)
+// Nested timer rings: session sets (outer, primary), exercise sets (middle,
+// warning) — one segment per set — and rest (inner, continuous arc)
 // -----------------------------------------------------------------------------
 
 const RING_TONE = {
@@ -378,8 +377,8 @@ function TimerRings({
 		[exercises, currentExerciseId, currentSetIndex]
 	);
 	const ringExerciseId = currentExerciseId ?? sessionExercise?.id;
-	// The outer ring follows the timer cursor, so during a rest it already shows
-	// the upcoming exercise — matching the header.
+	// The middle (exercise) ring follows the timer cursor, so during a rest it
+	// already shows the upcoming exercise — matching the header.
 	const exerciseMarkers = useMemo(
 		() => markers.filter((marker) => marker.exerciseId === ringExerciseId),
 		[markers, ringExerciseId]
@@ -404,7 +403,7 @@ function TimerRings({
 				width={size}
 				height={size}
 				className="-rotate-90"
-				aria-label={`Sets ${setsDone}/${setsGoal}, session ${totals.done}/${totals.planned}${
+				aria-label={`Session ${totals.done}/${totals.planned}, sets ${setsDone}/${setsGoal}${
 					restPct > 0 ? `, rest ${Math.round(restPct)}%` : ''
 				}`}
 			>
@@ -413,16 +412,16 @@ function TimerRings({
 					cy={cx}
 					r={outerR}
 					stroke={stroke}
-					markers={exerciseMarkers}
-					tone={RING_TONE.warning}
+					markers={markers}
+					tone={RING_TONE.primary}
 				/>
 				<ChunkedRing
 					cx={cx}
 					cy={cx}
 					r={middleR}
 					stroke={stroke}
-					markers={markers}
-					tone={RING_TONE.primary}
+					markers={exerciseMarkers}
+					tone={RING_TONE.warning}
 				/>
 				<RingArc
 					cx={cx}
@@ -467,6 +466,60 @@ function SessionTimingTotals({ session }) {
 					</p>
 				</div>
 			))}
+		</div>
+	);
+}
+
+// -----------------------------------------------------------------------------
+// RPE icon-only selector (adapted from boilerplate TimerButton IconChoice:
+// a role=group grid of aria-pressed toggle buttons, primary when selected,
+// muted otherwise — here each option is just its number, icon-only style,
+// laid out 5 across × 2 down over RPE 1–10).
+// Re-tapping the selected value clears it to blank ('').
+// -----------------------------------------------------------------------------
+
+const RPE_OPTIONS_1_TO_10 = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+
+function RpeIconSelect({
+	label,
+	value,
+	options,
+	onChange,
+	labelClassName = 'text-fg text-sm font-medium',
+	buttonClassName = 'h-9 text-sm'
+}) {
+	return (
+		<div className="space-y-1.5">
+			<span className={`block ${labelClassName}`}>{label}</span>
+			<div
+				className="bg-surface-2 grid grid-cols-5 gap-1 rounded-md p-1"
+				role="group"
+				aria-label={label}
+			>
+				{options.map((n) => {
+					const selected = String(value) === String(n);
+					return (
+						<button
+							key={n}
+							type="button"
+							aria-label={`RPE ${n}`}
+							aria-pressed={selected}
+							title={`RPE ${n}`}
+							onClick={() => onChange(selected ? '' : String(n))}
+							className={cn(
+								'inline-flex min-w-0 flex-1 cursor-pointer flex-col items-center justify-center gap-1 rounded-sm px-1 py-1 transition-colors duration-150',
+								'focus-visible:outline-primary focus-visible:outline-2 focus-visible:outline-offset-2',
+								buttonClassName,
+								selected ? 'bg-primary/15 text-primary' : 'text-muted hover:text-fg'
+							)}
+						>
+							<span className="max-w-full truncate font-medium tracking-wide tabular-nums">
+								{n}
+							</span>
+						</button>
+					);
+				})}
+			</div>
 		</div>
 	);
 }
@@ -600,7 +653,7 @@ function SetTimer({ session, sessionExercise, totals, onSetLogged }) {
 		<>
 			<Card className="relative">
 				{/* Compact Load / RPE / Skip — overlay on the whole card; out of flow. */}
-				<div className="[&_label]:text-muted absolute top-5 right-5 z-10 flex w-32 flex-col gap-1.5 [&_label]:text-[10px] [&_label]:font-medium">
+				<div className="[&_label]:text-muted absolute top-5 right-5 z-10 flex w-36 flex-col gap-1.5 [&_label]:text-[10px] [&_label]:font-medium">
 					<Input
 						label="Load"
 						type="number"
@@ -612,19 +665,14 @@ function SetTimer({ session, sessionExercise, totals, onSetLogged }) {
 						placeholder={timer.targetLoad || 'BW'}
 						className="px-2 py-1.5 text-xs"
 					/>
-					<Select
+					<RpeIconSelect
 						label="RPE"
+						labelClassName="text-muted text-[10px] font-medium"
 						value={timer.rpeInput}
-						onChange={(e) => timer.setRpeInput(e.target.value)}
-						className="px-2 py-1.5 text-xs"
-					>
-						<option value="">—</option>
-						{[5, 6, 7, 8, 9, 10].map((n) => (
-							<option key={n} value={n}>
-								{n}
-							</option>
-						))}
-					</Select>
+						options={RPE_OPTIONS_1_TO_10}
+						onChange={(v) => timer.setRpeInput(v)}
+						buttonClassName="h-7 text-[11px]"
+					/>
 					<Button
 						variant="ghost"
 						size="sm"
@@ -1021,18 +1069,14 @@ export default function TrainPage() {
 					<p className="text-muted text-sm">
 						{totals.done} sets logged. Calories and volume are calculated when you save.
 					</p>
-					<Select
+					<RpeIconSelect
 						label="How hard was it? (RPE)"
 						value={effort}
-						onChange={(e) => setEffort(e.target.value)}
-					>
-						<option value="">Skip</option>
-						{[4, 5, 6, 7, 8, 9, 10].map((n) => (
-							<option key={n} value={n}>
-								{n}
-							</option>
-						))}
-					</Select>
+						options={RPE_OPTIONS_1_TO_10}
+						onChange={setEffort}
+						buttonClassName="h-9 text-sm"
+					/>
+					<p className="text-muted text-xs">Tap the selected number again to skip.</p>
 					<Input
 						label="Notes"
 						value={notes}

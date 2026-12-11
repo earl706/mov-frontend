@@ -141,8 +141,8 @@ function DashAreaChart({ data, dataKey, name, gradientId, tooltipLabel, domain }
 
 	return (
 		<ResponsiveContainer width="100%" height="100%">
-			{/* right margin is outside the axis: it reserves room for the last date label */}
-			<AreaChart data={data} margin={{ top: 18, right: 20, left: 4, bottom: 0 }}>
+			{/* Tight margins: the small right margin only reserves room for the last date label */}
+			<AreaChart data={data} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
 				<defs>
 					<linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
 						<stop offset="0%" stopColor="var(--primary)" stopOpacity={0.35} />
@@ -161,7 +161,7 @@ function DashAreaChart({ data, dataKey, name, gradientId, tooltipLabel, domain }
 					padding={{ left: 8, right: 0 }}
 				/>
 				<YAxis
-					width={36}
+					width={28}
 					tickCount={3}
 					domain={domain || ['auto', 'auto']}
 					tick={{ fill: 'var(--muted)', fontSize: 10 }}
@@ -533,7 +533,7 @@ function WeightTrendCard({ unit, chartData, stats }) {
 	return (
 		<Card className="flex min-h-0 flex-col">
 			<CardHeader className={compactHeader} title="Weight" />
-			<CardBody className={`${compactBody} flex min-h-0 flex-1 flex-col py-1`}>
+			<CardBody className={`${compactBody} flex min-h-0 flex-1 flex-col py-0`}>
 				<div className={`${chartHeight} min-h-0 flex-1`}>
 					<DashAreaChart
 						data={chartData}
@@ -860,7 +860,7 @@ export default function Dashboard() {
 				>
 					<Card className="flex min-h-0 flex-col">
 						<CardHeader className={compactHeader} title="Volume" />
-						<CardBody className={`${compactBody} flex min-h-0 flex-1 flex-col py-1`}>
+						<CardBody className={`${compactBody} flex min-h-0 flex-1 flex-col py-0`}>
 							<div className={`${chartHeight} min-h-0 flex-1`}>
 								<DashAreaChart
 									data={volumeData}
